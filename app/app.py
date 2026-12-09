@@ -1,7 +1,6 @@
 
 import os
 import time
-import gc
 import requests
 import pandas as pd
 import numpy as np
@@ -55,25 +54,74 @@ HEADERS = {
     "User-Agent": (
         "Vehicle-Aware-Journey-Predictor/1.0 "
         "(educational project)"
-    )
+    }
 }
 
-# Reduced workload for Render free plan.
-MAX_ALTERNATIVES = 1
-MAX_TOTAL_ROUTES = 2
-MAX_ANALYZED_ROUTES = 2
+MAX_ALTERNATIVES = 5
+MAX_TOTAL_ROUTES = MAX_ALTERNATIVES + 1
+
+MAX_ANALYZED_ROUTES = 6
 
 REQUEST_TIMEOUT = 25
 
-# Keep cache small to reduce memory usage.
+# Keep the road-data request small.
+MAX_SEARCH_AREAS = 6
+
+# Public Overpass servers.
+OVERPASS_SERVERS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter"
+]
+
 GEOCODE_CACHE = {}
 ROUTE_CACHE = {}
 
-MAX_CACHE_SIZE = 2
+MAX_CACHE_SIZE = 5
 
 
 # ======================================================
-# 2. LOCATION SEARCH
+# 2. SESSION
+# ======================================================
+
+session = requests.Session()
+session.headers.update(HEADERS)
+
+
+# ======================================================
+# 3. SAFE JSON REQUEST
+# ======================================================
+
+def safe_json_response(response):
+
+    content_type = response.headers.get(
+        "Content-Type",
+        ""
+    ).lower()
+
+    if not response.text.strip():
+        raise ValueError("Empty response received.")
+
+    # Some servers return HTML even with status 200.
+    if (
+        "json" not in content_type
+        and not response.text.lstrip().startswith(("{", "["))
+    ):
+        raise ValueError(
+            "Server returned HTML or non-JSON data."
+        )
+
+    try:
+        return response.json()
+
+    except ValueError:
+        raise ValueError(
+            "Server returned invalid JSON."
+        )
+
+
+# ======================================================
+# 4. FIND LOCATION
 # ======================================================
 
 def get_coordinates(place):
@@ -81,9 +129,14 @@ def get_coordinates(place):
     key = place.strip().lower()
 
     if key in GEOCODE_CACHE:
+        print("Using cached location:", place)
         return GEOCODE_CACHE[key]
 
-    url = "https://nominatim.openstreetmap.org/search"
+    print("Searching location:", place)
+
+    url = (
+        "https://nominatim.openstreetmap.org/search"
+    )
 
     params = {
         "q": f"{place}, India",
@@ -94,26 +147,34 @@ def get_coordinates(place):
     }
 
     try:
-        response = requests.get(
+
+        response = session.get(
             url,
             params=params,
-            headers=HEADERS,
             timeout=15
         )
 
         response.raise_for_status()
-        results = response.json()
 
-    except (requests.RequestException, ValueError) as error:
-        print("Geocoding error:", error)
+        results = safe_json_response(response)
+
+    except requests.RequestException as error:
+
+        print("Location API error:", error)
         return None
 
-    if not results:
+    except ValueError as error:
+
+        print("Location response error:", error)
+        return None
+
+    if not isinstance(results, list) or not results:
         return None
 
     selected = None
 
     for item in results:
+
         address = item.get("address", {})
 
         if address.get("country_code") == "in":
@@ -138,7 +199,7 @@ def get_coordinates(place):
 
 
 # ======================================================
-# 3. FIND DRIVING ROUTES
+# 5. FIND ALTERNATIVE ROUTES
 # ======================================================
 
 def get_route(start_location, end_location):
@@ -159,89 +220,110 @@ def get_route(start_location, end_location):
         "https://routing.openstreetmap.de/routed-car/route/v1/driving/"
     ]
 
-    raw_routes = []
-
     for endpoint in endpoints:
 
         url = endpoint + coordinates_text
 
-        params = {
-            "overview": "full",
-            "geometries": "geojson",
-            "alternatives": "true",
-            "steps": "false"
-        }
+        for alternative_value in [
+            "true",
+            "false"
+        ]:
 
-        try:
-            print("Trying routing server:", endpoint)
+            params = {
+                "overview": "full",
+                "geometries": "geojson",
+                "alternatives": alternative_value,
+                "steps": "false"
+            }
 
-            response = requests.get(
-                url,
-                params=params,
-                headers=HEADERS,
-                timeout=REQUEST_TIMEOUT
-            )
+            try:
 
-            response.raise_for_status()
-            data = response.json()
+                print("Trying routing server:", endpoint)
 
-            if data.get("code") == "Ok":
+                response = session.get(
+                    url,
+                    params=params,
+                    timeout=REQUEST_TIMEOUT
+                )
+
+                response.raise_for_status()
+
+                data = safe_json_response(response)
+
+                if data.get("code") != "Ok":
+                    print(
+                        "Routing response:",
+                        data.get("code"),
+                        data.get("message", "")
+                    )
+                    continue
+
                 raw_routes = data.get("routes", [])
 
-                if raw_routes:
-                    break
+                if not raw_routes:
+                    continue
 
-        except (requests.RequestException, ValueError) as error:
-            print("Routing server error:", error)
+                routes = []
+                seen_routes = set()
 
-    if not raw_routes:
-        return None
+                for route in raw_routes[:MAX_TOTAL_ROUTES]:
 
-    routes = []
-    seen_routes = set()
+                    coordinates = (
+                        route.get("geometry", {})
+                        .get("coordinates", [])
+                    )
 
-    for route in raw_routes[:MAX_TOTAL_ROUTES]:
+                    if not coordinates:
+                        continue
 
-        geometry = route.get("geometry", {})
-        coordinates = geometry.get("coordinates", [])
+                    signature = (
+                        round(coordinates[0][0], 4),
+                        round(coordinates[0][1], 4),
+                        round(coordinates[-1][0], 4),
+                        round(coordinates[-1][1], 4),
+                        round(
+                            route.get("distance", 0) / 1000,
+                            1
+                        )
+                    )
 
-        if not coordinates:
-            continue
+                    if signature in seen_routes:
+                        continue
 
-        signature = (
-            round(coordinates[0][0], 4),
-            round(coordinates[0][1], 4),
-            round(coordinates[-1][0], 4),
-            round(coordinates[-1][1], 4),
-            round(route.get("distance", 0) / 1000, 1)
-        )
+                    seen_routes.add(signature)
 
-        if signature in seen_routes:
-            continue
+                    routes.append({
+                        "route_number": len(routes) + 1,
+                        "coordinates": coordinates,
+                        "distance": round(
+                            route["distance"] / 1000,
+                            2
+                        ),
+                        "time": round(
+                            route["duration"] / 60,
+                            2
+                        )
+                    })
 
-        seen_routes.add(signature)
+                if routes:
+                    print("Routes received:", len(routes))
+                    return {"routes": routes}
 
-        routes.append({
-            "route_number": len(routes) + 1,
-            "coordinates": coordinates,
-            "distance": round(
-                route["distance"] / 1000, 2
-            ),
-            "time": round(
-                route["duration"] / 60, 2
-            )
-        })
+            except requests.RequestException as error:
 
-    if not routes:
-        return None
+                print("Routing server error:", error)
 
-    print("Routes received:", len(routes))
+            except ValueError as error:
 
-    return {"routes": routes}
+                print("Routing response error:", error)
+
+            time.sleep(1)
+
+    return None
 
 
 # ======================================================
-# 4. CREATE SMALL ROAD SEARCH AREAS
+# 6. CREATE SMALL ROAD SEARCH AREAS
 # ======================================================
 
 def create_route_boxes(coordinates):
@@ -251,8 +333,10 @@ def create_route_boxes(coordinates):
 
     total_points = len(coordinates)
 
-    # Fewer search areas to reduce server workload.
-    sample_count = min(total_points, 4)
+    sample_count = min(
+        total_points,
+        MAX_SEARCH_AREAS
+    )
 
     indexes = np.linspace(
         0,
@@ -260,16 +344,13 @@ def create_route_boxes(coordinates):
         sample_count
     ).astype(int)
 
-    points = [
-        coordinates[index]
-        for index in indexes
-    ]
+    boxes = []
 
     radius = 0.004
 
-    boxes = []
+    for index in indexes:
 
-    for lon, lat in points:
+        lon, lat = coordinates[index]
 
         box = (
             lat - radius,
@@ -284,7 +365,76 @@ def create_route_boxes(coordinates):
 
 
 # ======================================================
-# 5. GET ROAD DATA IN SMALL REQUESTS
+# 7. FETCH ONE ROAD-DATA BOX
+# ======================================================
+
+def fetch_one_road_box(box):
+
+    south, west, north, east = box
+
+    road_filter = (
+        "motorway|trunk|primary|secondary|tertiary|"
+        "unclassified|residential|service|"
+        "motorway_link|trunk_link|primary_link|"
+        "secondary_link|tertiary_link"
+    )
+
+    query = f"""
+    [out:json][timeout:25];
+    (
+      way["highway"~"^({road_filter})$"]
+      ({south:.5f},{west:.5f},{north:.5f},{east:.5f});
+    );
+    out tags center;
+    """
+
+    for endpoint in OVERPASS_SERVERS:
+
+        try:
+
+            print("Trying road-data server:", endpoint)
+
+            response = session.post(
+                endpoint,
+                data={"data": query},
+                timeout=(10, 35)
+            )
+
+            print(
+                "Road-data HTTP status:",
+                response.status_code
+            )
+
+            response.raise_for_status()
+
+            data = safe_json_response(response)
+
+            elements = data.get("elements", [])
+
+            if elements:
+                print(
+                    "Road objects received:",
+                    len(elements)
+                )
+                return elements
+
+            print("No road objects in this search area.")
+
+        except requests.RequestException as error:
+
+            print("Road-data connection error:", error)
+
+        except ValueError as error:
+
+            print("Road-data response error:", error)
+
+        time.sleep(1)
+
+    return []
+
+
+# ======================================================
+# 8. GET ROAD DATA FOR ALL ROUTES
 # ======================================================
 
 def get_roads_for_routes(route_data_list):
@@ -299,137 +449,49 @@ def get_roads_for_routes(route_data_list):
 
         all_boxes.extend(boxes)
 
-    # Remove duplicate boxes.
+    # Remove exact duplicate boxes.
     unique_boxes = []
+    seen_boxes = set()
 
     for box in all_boxes:
 
-        duplicate = False
+        key = tuple(round(value, 5) for value in box)
 
-        for old_box in unique_boxes:
-
-            if (
-                box[0] >= old_box[0]
-                and box[1] >= old_box[1]
-                and box[2] <= old_box[2]
-                and box[3] <= old_box[3]
-            ):
-                duplicate = True
-                break
-
-        if not duplicate:
+        if key not in seen_boxes:
+            seen_boxes.add(key)
             unique_boxes.append(box)
+
+    # Limit requests to reduce public server load.
+    unique_boxes = unique_boxes[:MAX_SEARCH_AREAS]
+
+    print("Total road search areas:", len(unique_boxes))
 
     if not unique_boxes:
         return pd.DataFrame()
 
-    print("Road search areas:", len(unique_boxes))
+    unique_elements = {}
 
-    road_filter = (
-        "motorway|trunk|primary|secondary|tertiary|"
-        "unclassified|residential|service|"
-        "motorway_link|trunk_link|primary_link|"
-        "secondary_link|tertiary_link"
-    )
+    for box in unique_boxes:
 
-    endpoints = [
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter"
-    ]
+        elements = fetch_one_road_box(box)
 
-    elements_by_id = {}
-
-    # Process only two boxes per request.
-    chunk_size = 2
-
-    for start_index in range(
-        0,
-        len(unique_boxes),
-        chunk_size
-    ):
-
-        box_chunk = unique_boxes[
-            start_index:start_index + chunk_size
-        ]
-
-        query_parts = [
-            "[out:json][timeout:25];",
-            "("
-        ]
-
-        for south, west, north, east in box_chunk:
-
-            query_parts.append(
-                f'way["highway"~"^({road_filter})$"]'
-                f'({south:.5f},{west:.5f},'
-                f'{north:.5f},{east:.5f});'
-            )
-
-        query_parts.extend([
-            ");",
-            "out tags center;"
-        ])
-
-        query = "\n".join(query_parts)
-
-        chunk_elements = []
-
-        # Try another public server if one is unavailable.
-        for endpoint in endpoints:
-
-            try:
-                print("Trying road-data server:", endpoint)
-
-                response = requests.post(
-                    endpoint,
-                    data={"data": query},
-                    headers=HEADERS,
-                    timeout=(10, 40)
-                )
-
-                response.raise_for_status()
-
-                # Some servers return HTML instead of JSON.
-                content_type = response.headers.get(
-                    "Content-Type", ""
-                ).lower()
-
-                if "json" not in content_type:
-                    print("Server did not return JSON.")
-                    continue
-
-                data = response.json()
-
-                chunk_elements = data.get("elements", [])
-
-                if chunk_elements:
-                    break
-
-            except (requests.RequestException, ValueError) as error:
-                print("Road-data server error:", error)
-
-        # Keep any road records successfully collected.
-        for element in chunk_elements:
+        for element in elements:
 
             road_id = element.get("id")
 
             if road_id is not None:
-                elements_by_id[road_id] = element
+                unique_elements[road_id] = element
 
-        # Small pause between public-server requests.
+        # Small pause between requests.
         time.sleep(1)
 
-    elements = list(elements_by_id.values())
-
-    print("Total road records collected:", len(elements))
-
-    if not elements:
+    if not unique_elements:
+        print("No road data received from any server.")
         return pd.DataFrame()
 
     rows = []
 
-    for element in elements:
+    for element in unique_elements.values():
 
         tags = element.get("tags", {})
         center = element.get("center")
@@ -438,21 +500,33 @@ def get_roads_for_routes(route_data_list):
             continue
 
         rows.append({
+
             "objectid": element.get("id"),
 
             "highway": tags.get("highway", "unknown"),
+
             "lanes": tags.get("lanes"),
+
             "maxspeed": tags.get("maxspeed"),
+
             "surface": tags.get("surface", "unknown"),
+
             "oneway": tags.get("oneway", "unknown"),
+
             "bridge": tags.get("bridge", "unknown"),
+
             "access": tags.get("access", "unknown"),
+
             "bicycle": tags.get("bicycle", "unknown"),
+
             "bus": tags.get("bus", "unknown"),
+
             "width": tags.get("width"),
 
             "latitude": center.get("lat"),
+
             "longitude": center.get("lon")
+
         })
 
     if not rows:
@@ -486,7 +560,7 @@ def get_roads_for_routes(route_data_list):
     if df.empty:
         return pd.DataFrame()
 
-    # Missing-value flags.
+    # Missing-value indicators.
     df["lanes_missing"] = (
         df["lanes"].isna().astype(int)
     )
@@ -503,7 +577,7 @@ def get_roads_for_routes(route_data_list):
         df["surface"].isna().astype(int)
     )
 
-    # Fill missing numeric values.
+    # Fill numeric missing values.
     for column in ["lanes", "maxspeed", "width"]:
 
         median_value = df[column].median()
@@ -515,7 +589,7 @@ def get_roads_for_routes(route_data_list):
             median_value
         )
 
-    # Fill missing text values.
+    # Fill text missing values.
     text_columns = [
         "highway",
         "surface",
@@ -534,17 +608,20 @@ def get_roads_for_routes(route_data_list):
             .astype(str)
         )
 
-    # Run the existing Isolation Forest model.
+    print("Unique road records:", len(df))
+
     print("Running ML model...")
 
     try:
+
         df["anomaly"] = model.predict(
             df[FEATURES]
         )
 
     except Exception as error:
+
         print("ML prediction error:", error)
-        return pd.DataFrame()
+        raise
 
     df["risk_level"] = df["anomaly"].apply(
         lambda value: (
@@ -558,7 +635,7 @@ def get_roads_for_routes(route_data_list):
 
 
 # ======================================================
-# 6. VEHICLE DIFFICULTY SCORE
+# 9. VEHICLE DIFFICULTY SCORE
 # ======================================================
 
 def calculate_score(row, vehicle):
@@ -601,7 +678,7 @@ def calculate_score(row, vehicle):
 
 
 # ======================================================
-# 7. MATCH ROUTE WITH ROAD DATA
+# 10. MATCH ROUTE WITH ROAD DATA
 # ======================================================
 
 def analyze_route(road_df, coordinates):
@@ -659,7 +736,7 @@ def analyze_route(road_df, coordinates):
 
 
 # ======================================================
-# 8. PREPARE MAP SEGMENTS
+# 11. PREPARE MAP SEGMENTS
 # ======================================================
 
 def prepare_segments(dataframe):
@@ -669,25 +746,32 @@ def prepare_segments(dataframe):
     for _, row in dataframe.iterrows():
 
         result.append({
+
             "road_type": str(row["highway"]),
+
             "surface": str(row["surface"]),
+
             "risk": str(row["risk_level"]),
+
             "score": float(row["vehicle_score"]),
 
             "latitude": round(
-                float(row["route_latitude"]), 6
+                float(row["route_latitude"]),
+                6
             ),
 
             "longitude": round(
-                float(row["route_longitude"]), 6
+                float(row["route_longitude"]),
+                6
             )
+
         })
 
     return result
 
 
 # ======================================================
-# 9. ANALYZE ONE ROUTE
+# 12. ANALYZE ONE ROUTE
 # ======================================================
 
 def analyze_one_route(route_data, road_df, vehicle):
@@ -718,7 +802,6 @@ def analyze_one_route(route_data, road_df, vehicle):
         & (route_df["vehicle_score"] < 1.0)
     ]
 
-    # Compare all four vehicle types.
     comparison = {}
 
     for test_vehicle in [
@@ -764,16 +847,21 @@ def analyze_one_route(route_data, road_df, vehicle):
         )
 
     return {
+
         "route_number": route_data["route_number"],
 
         "distance": route_data["distance"],
+
         "time": route_data["time"],
 
         "total_segments": len(route_df),
+
         "high_risk_segments": len(unusual_df),
+
         "difficult_segments": difficult_count,
 
         "vehicle_comparison": comparison,
+
         "recommendation": recommendation,
 
         "route": route_data["coordinates"],
@@ -783,49 +871,63 @@ def analyze_one_route(route_data, road_df, vehicle):
         "unusual_segments": prepare_segments(
             unusual_only_df
         )
+
     }
 
 
 # ======================================================
-# 10. HOME PAGE
+# 13. HOME PAGE
 # ======================================================
 
 @app.route("/")
 def home():
+
     return render_template("index.html")
 
 
 # ======================================================
-# 11. PREDICTION API
+# 14. PREDICTION API
 # ======================================================
 
 @app.route("/predict")
 def predict():
 
     start = request.args.get(
-        "start", ""
+        "start",
+        ""
     ).strip()
 
     destination = request.args.get(
-        "destination", ""
+        "destination",
+        ""
     ).strip()
 
     vehicle = request.args.get(
-        "vehicle", ""
+        "vehicle",
+        ""
     ).strip()
 
-    # Input validation.
     if not start or not destination:
+
         return jsonify({
             "error": "Please enter both locations."
         }), 400
 
     if start.lower() == destination.lower():
+
         return jsonify({
-            "error": "Start and destination must be different."
+            "error": (
+                "Start and destination must be different."
+            )
         }), 400
 
-    if vehicle not in ["Bike", "Car", "Bus", "Truck"]:
+    if vehicle not in [
+        "Bike",
+        "Car",
+        "Bus",
+        "Truck"
+    ]:
+
         return jsonify({
             "error": "Please select a valid vehicle."
         }), 400
@@ -835,10 +937,12 @@ def predict():
         destination.lower()
     )
 
-    print("\n========== NEW JOURNEY ==========")
+    print("\n================================")
+    print("NEW JOURNEY")
     print("Start:", start)
     print("Destination:", destination)
     print("Vehicle:", vehicle)
+    print("================================")
 
     # --------------------------------------------------
     # CHECK CACHE
@@ -846,14 +950,16 @@ def predict():
 
     if cache_key in ROUTE_CACHE:
 
-        print("Using cached route data.")
+        print("Using cached routes and road data.")
 
         cached = ROUTE_CACHE[cache_key]
 
         route_data_list = cached["route_data_list"]
+
         road_df = cached["road_df"].copy()
 
         start_name = cached["start_name"]
+
         destination_name = cached["destination_name"]
 
     else:
@@ -864,6 +970,7 @@ def predict():
         end_location = get_coordinates(destination)
 
         if not start_location:
+
             return jsonify({
                 "error": (
                     f"Could not find {start} in India. "
@@ -872,6 +979,7 @@ def predict():
             }), 400
 
         if not end_location:
+
             return jsonify({
                 "error": (
                     f"Could not find {destination} in India. "
@@ -882,7 +990,7 @@ def predict():
         start_name = start_location["display_name"]
         destination_name = end_location["display_name"]
 
-        print("Finding driving routes...")
+        print("Finding alternative driving routes...")
 
         route_response = get_route(
             start_location,
@@ -890,15 +998,17 @@ def predict():
         )
 
         if not route_response:
+
             return jsonify({
                 "error": (
                     "The routing service could not find a "
-                    "driving route. Please try again later "
-                    "or use more specific location names."
+                    "driving route. Please try again later."
                 )
             }), 503
 
         route_data_list = route_response["routes"]
+
+        print("Routes received:", len(route_data_list))
 
         print("Collecting road data...")
 
@@ -907,20 +1017,26 @@ def predict():
         )
 
         if road_df.empty:
+
             return jsonify({
                 "error": (
-                    "Road data could not be collected. "
-                    "Public OpenStreetMap servers may be busy "
-                    "or unavailable. Please try again later."
+                    "The road-data service is temporarily "
+                    "unavailable or did not return usable "
+                    "road records. Please wait a few minutes "
+                    "and try again."
                 )
             }), 503
 
-        # Save a small number of journeys in cache.
         ROUTE_CACHE[cache_key] = {
+
             "route_data_list": route_data_list,
+
             "road_df": road_df.copy(),
+
             "start_name": start_name,
+
             "destination_name": destination_name
+
         }
 
         if len(ROUTE_CACHE) > MAX_CACHE_SIZE:
@@ -940,7 +1056,7 @@ def predict():
     ]:
 
         print(
-            "Analyzing route:",
+            "Analyzing Route",
             route_data["route_number"]
         )
 
@@ -954,6 +1070,7 @@ def predict():
             analyzed_routes.append(result)
 
     if not analyzed_routes:
+
         return jsonify({
             "error": (
                 "The available routes could not be analyzed. "
@@ -970,14 +1087,23 @@ def predict():
     for result in analyzed_routes:
 
         alternative_routes.append({
+
             "route_number": result["route_number"],
+
             "distance": result["distance"],
+
             "time": result["time"],
+
             "total_segments": result["total_segments"],
+
             "high_risk_segments": result["high_risk_segments"],
+
             "difficult_segments": result["difficult_segments"],
+
             "vehicle": vehicle,
+
             "recommendation": result["recommendation"]
+
         })
 
     # --------------------------------------------------
@@ -1000,20 +1126,25 @@ def predict():
     )
 
     # --------------------------------------------------
-    # FINAL RESPONSE
+    # FINAL JSON RESPONSE
     # --------------------------------------------------
 
-    response_data = {
+    return jsonify({
+
         "start_name": start_name,
+
         "destination_name": destination_name,
 
         "distance": main_result["distance"],
+
         "time": main_result["time"],
 
         "vehicle": vehicle,
 
         "total_segments": main_result["total_segments"],
+
         "high_risk_segments": main_result["high_risk_segments"],
+
         "difficult_segments": main_result["difficult_segments"],
 
         "vehicle_comparison": main_result["vehicle_comparison"],
@@ -1037,28 +1168,25 @@ def predict():
         "routes_received": len(route_data_list),
 
         "routes_analyzed": len(analyzed_routes)
-    }
 
-    # Release temporary objects.
-    gc.collect()
-
-    return jsonify(response_data)
-
-
-# ======================================================
-# 12. HEALTH CHECK
-# ======================================================
-
-@app.route("/health")
-def health():
-    return jsonify({
-        "status": "ok",
-        "message": "Journey Predictor is running."
     })
 
 
 # ======================================================
-# 13. RUN APPLICATION
+# 15. HEALTH CHECK
+# ======================================================
+
+@app.route("/health")
+def health():
+
+    return jsonify({
+        "status": "running",
+        "model_loaded": model is not None
+    })
+
+
+# ======================================================
+# 16. RUN APPLICATION
 # ======================================================
 
 if __name__ == "__main__":
@@ -1071,5 +1199,5 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=port,
         debug=False,
-        threaded=False
+        threaded=True
     )
