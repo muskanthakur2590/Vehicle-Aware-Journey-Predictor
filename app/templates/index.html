@@ -1,0 +1,1597 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vehicle-Aware Journey Predictor</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='place_photos.css') }}">
+
+    <style>
+        :root {
+            --background: #0b1025;
+            --panel: #151d3b;
+            --panel-light: #202b50;
+            --text: #f8f9ff;
+            --muted: #b9c4e8;
+            --pink: #ff62b0;
+            --purple: #a78bfa;
+            --blue: #55a7ff;
+            --cyan: #39e6e0;
+            --green: #45e0a0;
+            --orange: #ffad55;
+            --red: #ff647c;
+            --border: #34416e;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html {
+            scroll-behavior: smooth;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Poppins', sans-serif;
+            background:
+                radial-gradient(circle at 10% 5%, #282052 0, transparent 30%),
+                radial-gradient(circle at 90% 20%, #29204c 0, transparent 28%),
+                var(--background);
+            color: var(--text);
+        }
+
+        .container {
+            width: 94%;
+            max-width: 1250px;
+            margin: 25px auto 60px;
+        }
+
+        /* HEADER */
+
+        .hero {
+            position: relative;
+            overflow: hidden;
+            padding: 35px;
+            border-radius: 25px;
+            background: linear-gradient(115deg, #243c83, #673a91, #a33c83);
+            border: 1px solid rgba(255,255,255,.2);
+            box-shadow: 0 15px 45px rgba(0,0,0,.3);
+        }
+
+        .hero-content {
+            position: relative;
+            z-index: 2;
+            max-width: 850px;
+        }
+
+        .hero h1 {
+            font-size: clamp(25px, 4vw, 39px);
+            margin: 0 0 10px;
+            font-weight: 800;
+        }
+
+        .hero p {
+            color: #f1eaff;
+            margin: 0;
+            line-height: 1.8;
+            font-size: 14px;
+        }
+
+        .hero-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 9px;
+            margin-top: 20px;
+        }
+
+        .hero-tags span {
+            background: rgba(255,255,255,.15);
+            border: 1px solid rgba(255,255,255,.22);
+            border-radius: 30px;
+            padding: 7px 12px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        /* CUTE CAT MASCOT */
+
+        .cat-mascot {
+            position: absolute;
+            right: 35px;
+            bottom: 12px;
+            font-size: 90px;
+            z-index: 1;
+            filter: drop-shadow(0 8px 10px rgba(0,0,0,.25));
+            animation: catBounce 2.5s ease-in-out infinite;
+            transform-origin: bottom center;
+            pointer-events: none;
+        }
+
+        @keyframes catBounce {
+            0%, 100% { transform: translateY(0) rotate(-4deg); }
+            50% { transform: translateY(-13px) rotate(4deg); }
+        }
+
+        .paw {
+            position: fixed;
+            z-index: 20;
+            pointer-events: none;
+            opacity: 0;
+            font-size: 22px;
+            animation: pawFloat 5s linear infinite;
+        }
+
+        .paw-one { left: 4%; bottom: -30px; animation-delay: 0s; }
+        .paw-two { right: 5%; bottom: -30px; animation-delay: 2s; }
+        .paw-three { left: 45%; bottom: -30px; animation-delay: 3.5s; }
+
+        @keyframes pawFloat {
+            0% { transform: translateY(0) rotate(0); opacity: 0; }
+            15% { opacity: .5; }
+            85% { opacity: .4; }
+            100% { transform: translateY(-100vh) rotate(35deg); opacity: 0; }
+        }
+
+        /* TOP TICKER */
+
+        .ticker {
+            margin: 14px 0;
+            overflow: hidden;
+            white-space: nowrap;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: #121a35;
+            padding: 11px 0;
+        }
+
+        .ticker-track {
+            display: inline-block;
+            min-width: 200%;
+            animation: tickerMove 28s linear infinite;
+            color: #d9c9ff;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 1px;
+        }
+
+        @keyframes tickerMove {
+            from { transform: translateX(0); }
+            to { transform: translateX(-50%); }
+        }
+
+        /* GENERAL PANELS */
+
+        .panel {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 23px;
+            margin-top: 18px;
+            box-shadow: 0 10px 30px rgba(0,0,0,.18);
+        }
+
+        .panel-heading {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+        }
+
+        .panel h2, .panel h3 {
+            margin: 0;
+        }
+
+        .panel h2 {
+            font-size: 20px;
+        }
+
+        .panel h3 {
+            font-size: 17px;
+        }
+
+        .subtext {
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.7;
+            margin: 7px 0 17px;
+        }
+
+        .tiny-badge {
+            border-radius: 30px;
+            padding: 6px 10px;
+            font-size: 10px;
+            font-weight: 700;
+            background: #123d43;
+            color: var(--cyan);
+            border: 1px solid #227d7d;
+        }
+
+        /* SEARCH FORM */
+
+        .search-panel {
+            background: linear-gradient(135deg, #172448, #211d48);
+            border-color: #414d80;
+        }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 180px;
+            gap: 15px;
+        }
+
+        .field label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 12px;
+            font-weight: 700;
+            color: #e6dfff;
+        }
+
+        input, select {
+            width: 100%;
+            padding: 14px;
+            color: white;
+            background: #0e1732;
+            border: 1px solid #495787;
+            border-radius: 11px;
+            outline: none;
+            font-family: inherit;
+            font-size: 13px;
+        }
+
+        input:focus, select:focus {
+            border-color: var(--pink);
+            box-shadow: 0 0 0 3px rgba(255,98,176,.12);
+        }
+
+        select option {
+            background: #151d3b;
+        }
+
+        .main-button, .action-button {
+            border: 0;
+            border-radius: 11px;
+            padding: 13px 18px;
+            font-family: inherit;
+            font-weight: 800;
+            font-size: 13px;
+            color: white;
+            cursor: pointer;
+            transition: .2s;
+        }
+
+        .main-button {
+            width: 100%;
+            margin-top: 16px;
+            background: linear-gradient(90deg, #367dff, #8651ef, #c34bca);
+            box-shadow: 0 6px 20px rgba(103,91,255,.25);
+        }
+
+        .action-button {
+            background: linear-gradient(90deg, #7355ee, #a64fca);
+        }
+
+        .main-button:hover, .action-button:hover {
+            transform: translateY(-2px);
+            filter: brightness(1.12);
+        }
+
+        button:disabled {
+            opacity: .55;
+            cursor: wait;
+            transform: none;
+        }
+
+        /* LOADING */
+
+        #loading {
+            display: none;
+            margin-top: 18px;
+            padding: 22px;
+            text-align: center;
+            background: #172448;
+            border: 1px solid #5265a1;
+            border-radius: 18px;
+        }
+
+        .loader {
+            width: 42px;
+            height: 42px;
+            border: 4px solid #39466f;
+            border-top-color: var(--pink);
+            border-right-color: var(--cyan);
+            border-radius: 50%;
+            margin: 0 auto 12px;
+            animation: spin .8s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .loading-dots::after {
+            content: "";
+            animation: dots 1.4s steps(4, end) infinite;
+        }
+
+        @keyframes dots {
+            0% { content: ""; }
+            25% { content: "."; }
+            50% { content: ".."; }
+            75% { content: "..."; }
+        }
+
+        #result {
+            display: none;
+        }
+
+        /* ROUTE CARDS */
+
+        .routes-panel {
+            background: #171f3c;
+            border-color: #53619a;
+        }
+
+        .route-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+            gap: 15px;
+            margin-top: 17px;
+        }
+
+        .route-card {
+            padding: 18px;
+            border: 2px solid #53618b;
+            border-radius: 16px;
+            background: #202b4b;
+            transition: .2s;
+        }
+
+        .route-card:hover {
+            transform: translateY(-3px);
+            border-color: var(--purple);
+        }
+
+        .route-card.selected {
+            border: 2px solid var(--cyan);
+            background: #173c4a;
+            box-shadow: 0 0 0 3px rgba(57,230,224,.09);
+        }
+
+        .route-card.recommended {
+            border-top: 5px solid var(--green);
+        }
+
+        .route-card h4 {
+            margin: 10px 0;
+            font-size: 16px;
+        }
+
+        .route-card p {
+            margin: 8px 0;
+            font-size: 12px;
+            color: #e1e8ff;
+        }
+
+        .route-labels {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .route-tag {
+            display: inline-block;
+            padding: 5px 9px;
+            border-radius: 30px;
+            background: #145e48;
+            color: #8affc8;
+            font-size: 10px;
+            font-weight: 800;
+        }
+
+        .selected-tag {
+            background: #075b69;
+            color: #8afff6;
+        }
+
+        .route-button {
+            width: 100%;
+            margin-top: 12px;
+            padding: 10px;
+            background: #6c54da;
+            border: 0;
+            border-radius: 9px;
+            color: white;
+            font-family: inherit;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .route-button:disabled {
+            background: #3c5266;
+            color: #b9d9dd;
+        }
+
+        /* JOURNEY STATS */
+
+        .summary-panel {
+            background: #182747;
+            border-color: #3e7da0;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+            margin-top: 17px;
+        }
+
+        .stat {
+            border-radius: 14px;
+            padding: 17px 12px;
+            text-align: center;
+            border: 1px solid #48638c;
+            background: #22385b;
+        }
+
+        .stat:nth-child(1) { border-bottom: 4px solid var(--blue); }
+        .stat:nth-child(2) { border-bottom: 4px solid var(--purple); }
+        .stat:nth-child(3) { border-bottom: 4px solid var(--green); }
+        .stat:nth-child(4) { border-bottom: 4px solid var(--red); }
+
+        .stat-title {
+            color: #c5d7fa;
+            font-size: 11px;
+        }
+
+        .stat-value {
+            margin-top: 7px;
+            font-size: 23px;
+            font-weight: 800;
+            color: white;
+        }
+
+        /* ML PANEL */
+
+        .ml-panel {
+            background: #25203e;
+            border-color: #8260a9;
+        }
+
+        .ml-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-top: 15px;
+        }
+
+        .ml-box {
+            border-radius: 15px;
+            padding: 19px;
+            background: #332b4d;
+            border: 1px solid #77608f;
+        }
+
+        .ml-box.orange {
+            border-left: 5px solid var(--orange);
+        }
+
+        .ml-box.red {
+            border-left: 5px solid var(--red);
+        }
+
+        .ml-box h4 {
+            margin: 0 0 8px;
+            font-size: 14px;
+        }
+
+        .ml-box.orange h4, .orange-text { color: var(--orange); }
+        .ml-box.red h4, .red-text { color: var(--red); }
+
+        .big-number {
+            font-size: 28px;
+            font-weight: 800;
+            margin: 4px 0;
+        }
+
+        .ml-box p {
+            font-size: 12px;
+            color: #e2dff1;
+            line-height: 1.7;
+        }
+
+        .notice {
+            margin-top: 14px;
+            color: #e8d9ff;
+            font-size: 11px;
+            line-height: 1.8;
+            background: #302746;
+            padding: 12px;
+            border-radius: 10px;
+        }
+
+        /* VEHICLE COMPARISON */
+
+        .vehicle-panel {
+            background: #172d39;
+            border-color: #3e8791;
+        }
+
+        .table-wrap {
+            overflow-x: auto;
+            margin-top: 15px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 300px;
+        }
+
+        th, td {
+            padding: 13px;
+            border-bottom: 1px solid #405c6b;
+            text-align: center;
+            font-size: 12px;
+        }
+
+        th {
+            background: #24505b;
+            color: #bafff4;
+        }
+
+        td {
+            background: #1c3947;
+        }
+
+        tr:hover td {
+            background: #294d5b;
+        }
+
+        /* RECOMMENDATION */
+
+        .recommend-panel {
+            background: #183c35;
+            border-color: #4c9b76;
+        }
+
+        .recommend-box {
+            margin-top: 13px;
+            padding: 17px;
+            background: #245343;
+            border: 1px solid #4caa7b;
+            border-radius: 13px;
+            color: #d9ffeb;
+            font-size: 13px;
+            line-height: 1.8;
+        }
+
+        /* PDF */
+
+        .pdf-panel {
+            background: #302346;
+            border-color: #9a68b7;
+        }
+
+        .pdf-panel p {
+            color: #e4d8f5;
+            font-size: 12px;
+        }
+
+        /* MAP */
+
+        .map-panel {
+            background: #142b3d;
+            border-color: #3d8499;
+        }
+
+        #map {
+            width: 100%;
+            height: 620px;
+            border-radius: 15px;
+            border: 3px solid #3a7f92;
+            overflow: hidden;
+            background: #e8edf2;
+            z-index: 1;
+        }
+
+        .map-legend {
+            background: #101a32;
+            color: white;
+            padding: 13px;
+            border: 1px solid #53638e;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,.3);
+            font-family: 'Poppins', sans-serif;
+            font-size: 11px;
+            line-height: 2;
+        }
+
+        .legend-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .legend-dot {
+            width: 11px;
+            height: 11px;
+            display: inline-block;
+            border-radius: 50%;
+        }
+
+        .map-note {
+            color: #bcd4e5;
+            font-size: 11px;
+            margin-top: 10px;
+        }
+
+        /* PHOTOS */
+
+        .photos-panel {
+            background: #27203e;
+            border-color: #8b649d;
+        }
+
+        .place-photos {
+            margin-top: 18px;
+            padding: 20px;
+            background: #27203e;
+            border: 1px solid #8b649d;
+            border-radius: 20px;
+        }
+
+        .place-photos h3 {
+            color: white;
+        }
+
+        /* RESPONSIVE */
+
+        @media (max-width: 850px) {
+            .form-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+
+            .form-grid .field:last-child {
+                grid-column: 1 / -1;
+            }
+
+            .stats {
+                grid-template-columns: 1fr 1fr;
+            }
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                width: 94%;
+                margin-top: 12px;
+            }
+
+            .hero {
+                padding: 24px 20px 100px;
+            }
+
+            .cat-mascot {
+                font-size: 72px;
+                right: 18px;
+                bottom: 2px;
+            }
+
+            .form-grid, .ml-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .form-grid .field:last-child {
+                grid-column: auto;
+            }
+
+            .panel {
+                padding: 17px;
+            }
+
+            #map {
+                height: 470px;
+            }
+
+            .stat-value {
+                font-size: 19px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="paw paw-one">🐾</div>
+<div class="paw paw-two">🐾</div>
+<div class="paw paw-three">🐾</div>
+
+<div class="container">
+
+    <header class="hero">
+        <div class="hero-content">
+            <h1>🚗 Vehicle-Aware Journey Predictor</h1>
+            <p>
+                Explore driving routes, identify unusual road patterns using
+                machine learning, compare vehicle-specific difficulty and
+                choose a suitable journey route.
+            </p>
+
+            <div class="hero-tags">
+                <span>🤖 ML Road Analysis</span>
+                <span>🛣️ Route Comparison</span>
+                <span>🚘 Vehicle-Aware Results</span>
+                <span>🗺️ Interactive Mapping</span>
+            </div>
+        </div>
+
+        <div class="cat-mascot" title="Your journey companion">😺</div>
+    </header>
+
+    <div class="ticker">
+        <div class="ticker-track">
+            ✦ SMART JOURNEY ANALYSIS &nbsp; ✦ MACHINE LEARNING &nbsp;
+            ✦ VEHICLE-WISE COMPARISON &nbsp; ✦ ALTERNATIVE ROUTES &nbsp;
+            ✦ OPENSTREETMAP ROAD DATA &nbsp; ✦ ISOLATION FOREST ANOMALY DETECTION &nbsp;
+            ✦ SMART JOURNEY ANALYSIS &nbsp; ✦ MACHINE LEARNING &nbsp;
+            ✦ VEHICLE-WISE COMPARISON &nbsp; ✦ ALTERNATIVE ROUTES &nbsp;
+            ✦ OPENSTREETMAP ROAD DATA &nbsp; ✦ ISOLATION FOREST ANOMALY DETECTION &nbsp;
+        </div>
+    </div>
+
+    <!-- JOURNEY INPUT -->
+
+    <section class="panel search-panel">
+        <div class="panel-heading">
+            <h2>🚀 Start Your Journey Analysis</h2>
+            <span class="tiny-badge">LET'S EXPLORE</span>
+        </div>
+
+        <p class="subtext">
+            Enter your locations and choose the vehicle you plan to use.
+        </p>
+
+        <div class="form-grid">
+            <div class="field">
+                <label>📍 START LOCATION</label>
+                <input id="start" value="Chandigarh" placeholder="Example: Chandigarh">
+            </div>
+
+            <div class="field">
+                <label>🏁 DESTINATION</label>
+                <input id="destination" value="Delhi" placeholder="Example: Delhi">
+            </div>
+
+            <div class="field">
+                <label>🚘 SELECT VEHICLE</label>
+                <select id="vehicle">
+                    <option>Bike</option>
+                    <option selected>Car</option>
+                    <option>Bus</option>
+                    <option>Truck</option>
+                </select>
+            </div>
+        </div>
+
+        <button class="main-button" id="analyzeButton" onclick="predictJourney()">
+            🔎 ANALYZE MY JOURNEY
+        </button>
+    </section>
+
+    <!-- LOADING -->
+
+    <div id="loading">
+        <div class="loader"></div>
+        <b id="loadingText">Preparing your journey<span class="loading-dots"></span></b>
+        <p class="subtext">
+            Collecting road information and running machine-learning analysis.
+            This may take a little time.
+        </p>
+    </div>
+
+    <!-- RESULTS -->
+
+    <div id="result"></div>
+
+    <!-- LOCATION PHOTOS -->
+
+    <section id="placePhotos" class="place-photos">
+        <h3>📸 Explore Your Journey Locations</h3>
+        <p class="subtext">A little preview of the places along your journey.</p>
+        <div id="photoGrid" class="photo-grid"></div>
+    </section>
+
+    <!-- MAP -->
+
+    <section class="panel map-panel">
+        <div class="panel-heading">
+            <h2>🗺️ Interactive Journey Map</h2>
+            <span class="tiny-badge">LIVE MAP VIEW</span>
+        </div>
+
+        <p class="subtext">
+            Explore the selected route, alternative routes and road-analysis markers.
+        </p>
+
+        <div id="map"></div>
+
+        <p class="map-note">
+            Map data © OpenStreetMap contributors. Route information is provided
+            by the routing service.
+        </p>
+    </section>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<script>
+    // --------------------------------------------------
+    // 1. MAP SETUP
+    // --------------------------------------------------
+
+    const map = L.map("map").setView([30.7, 76.8], 7);
+
+    // Free OpenStreetMap tiles. No API key is required.
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    let routeLine = null;
+    let routeOuter = null;
+    let startMarker = null;
+    let endMarker = null;
+
+    let alternativeRouteLayers = [];
+    let difficultMarkers = [];
+    let unusualMarkers = [];
+
+    let latestJourneyData = null;
+    let selectedRouteData = null;
+    let selectedRouteNumber = null;
+    let loadingTimer = null;
+
+    // --------------------------------------------------
+    // 2. MAP LEGEND
+    // --------------------------------------------------
+
+    const legend = L.control({ position: "bottomright" });
+
+    legend.onAdd = function() {
+        const div = L.DomUtil.create("div", "map-legend");
+
+        div.innerHTML = `
+            <b>🧭 MAP LEGEND</b>
+            <div class="legend-row">
+                <span class="legend-dot" style="background:#2878ff"></span>
+                Selected route
+            </div>
+            <div class="legend-row">
+                <span class="legend-dot" style="background:#ec62bb"></span>
+                Alternative route
+            </div>
+            <div class="legend-row">
+                <span class="legend-dot" style="background:#ff465e"></span>
+                Difficult segment
+            </div>
+            <div class="legend-row">
+                <span class="legend-dot" style="background:#ff9d35"></span>
+                ML unusual segment
+            </div>
+        `;
+
+        return div;
+    };
+
+    legend.addTo(map);
+
+    // --------------------------------------------------
+    // 3. LOADING MESSAGES
+    // --------------------------------------------------
+
+    function startLoading() {
+        const messages = [
+            "📍 Finding your locations...",
+            "🛣️ Finding available driving routes...",
+            "🌍 Collecting OpenStreetMap road data...",
+            "🤖 Running the ML model...",
+            "🚘 Calculating vehicle difficulty...",
+            "🔀 Comparing alternative routes...",
+            "🐾 Your journey companion is getting things ready..."
+        ];
+
+        let index = 0;
+        const text = document.getElementById("loadingText");
+
+        text.textContent = messages[index];
+
+        loadingTimer = setInterval(() => {
+            index = (index + 1) % messages.length;
+            text.textContent = messages[index];
+        }, 2200);
+    }
+
+    function stopLoading() {
+        if (loadingTimer) {
+            clearInterval(loadingTimer);
+            loadingTimer = null;
+        }
+    }
+
+    // --------------------------------------------------
+    // 4. SAFE HTML
+    // --------------------------------------------------
+
+    function escapeHtml(value) {
+        return String(value ?? "Not available").replace(/[&<>"']/g, character => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#039;"
+        })[character]);
+    }
+
+    // --------------------------------------------------
+    // 5. ROUTE OPTIONS
+    // --------------------------------------------------
+
+    function getRouteOptions(data) {
+        if (Array.isArray(data.route_options) && data.route_options.length) {
+            return data.route_options;
+        }
+
+        // Fallback if an older backend response is used.
+        return [{
+            route_number: 1,
+            distance: data.distance,
+            time: data.time,
+            total_segments: data.total_segments,
+            high_risk_segments: data.high_risk_segments,
+            difficult_segments: data.difficult_segments,
+            vehicle_comparison: data.vehicle_comparison,
+            recommendation: data.recommendation,
+            route: data.route,
+            segments: data.segments || [],
+            unusual_segments: data.unusual_segments || []
+        }];
+    }
+
+    // --------------------------------------------------
+    // 6. ANALYZE JOURNEY
+    // --------------------------------------------------
+
+    async function predictJourney() {
+        const start = document.getElementById("start").value.trim();
+        const destination = document.getElementById("destination").value.trim();
+        const vehicle = document.getElementById("vehicle").value;
+
+        const button = document.getElementById("analyzeButton");
+        const loading = document.getElementById("loading");
+        const result = document.getElementById("result");
+
+        if (!start || !destination) {
+            alert("Please enter both starting location and destination.");
+            return;
+        }
+
+        if (start.toLowerCase() === destination.toLowerCase()) {
+            alert("Start and destination must be different.");
+            return;
+        }
+
+        button.disabled = true;
+        loading.style.display = "block";
+        result.style.display = "none";
+        startLoading();
+
+        try {
+            const url = `/predict?start=${encodeURIComponent(start)}&destination=${encodeURIComponent(destination)}&vehicle=${encodeURIComponent(vehicle)}`;
+
+            const response = await fetch(url);
+            const data = await response.json();
+
+            if (!response.ok || data.error) {
+                throw new Error(data.error || "Unable to analyze this journey.");
+            }
+
+            latestJourneyData = data;
+
+            const routes = getRouteOptions(data);
+
+            if (!routes.length) {
+                throw new Error("No route information was returned.");
+            }
+
+            const recommendedNumber = Number(
+                data.recommended_route_number ?? routes[0].route_number
+            );
+
+            const recommended = routes.find(
+                route => Number(route.route_number) === recommendedNumber
+            );
+
+            selectedRouteData = recommended || routes[0];
+            selectedRouteNumber = Number(selectedRouteData.route_number);
+
+            renderJourneyPage(routes);
+            drawSelectedRoute(selectedRouteData);
+
+            if (typeof loadPlacePhotos === "function") {
+                loadPlacePhotos(
+                    data.start_name || start,
+                    data.destination_name || destination
+                );
+            }
+
+            setTimeout(() => {
+                map.invalidateSize();
+            }, 300);
+
+        } catch (error) {
+            result.style.display = "block";
+            result.innerHTML = `
+                <section class="panel" style="border-color:#ff647c;background:#3b2038">
+                    <h3>⚠️ Something went wrong</h3>
+                    <p>${escapeHtml(error.message)}</p>
+                    <p class="subtext">
+                        Please check the location names and try again.
+                        If the problem continues, a routing or road-data service
+                        may temporarily be unavailable.
+                    </p>
+                </section>
+            `;
+            console.error(error);
+
+        } finally {
+            stopLoading();
+            loading.style.display = "none";
+            button.disabled = false;
+        }
+    }
+
+    // --------------------------------------------------
+    // 7. DISPLAY RESULTS AND ROUTE CARDS
+    // --------------------------------------------------
+
+    function renderJourneyPage(routes) {
+        const data = latestJourneyData;
+        const result = document.getElementById("result");
+
+        let cards = "";
+
+        routes.forEach(route => {
+            const number = Number(route.route_number);
+            const recommended = number === Number(data.recommended_route_number);
+            const selected = number === Number(selectedRouteNumber);
+
+            cards += `
+                <div class="route-card ${selected ? "selected" : ""} ${recommended ? "recommended" : ""}"
+                     id="route-card-${number}">
+
+                    <div class="route-labels">
+                        ${recommended ? '<span class="route-tag">⭐ RECOMMENDED</span>' : ''}
+                        ${selected ? '<span class="route-tag selected-tag">✓ SELECTED</span>' : ''}
+                    </div>
+
+                    <h4>🛣️ Route ${number}</h4>
+                    <p>📏 <b>Distance:</b> ${escapeHtml(route.distance)} km</p>
+                    <p>⏱️ <b>Estimated time:</b> ${escapeHtml(route.time)} min</p>
+                    <p>🧩 <b>Analyzed sections:</b> ${escapeHtml(route.total_segments)}</p>
+                    <p style="color:#ffbd66">🟠 <b>ML unusual:</b> ${escapeHtml(route.high_risk_segments)}</p>
+                    <p style="color:#ff8292">🔴 <b>Difficult sections:</b> ${escapeHtml(route.difficult_segments)}</p>
+
+                    <button class="route-button"
+                            id="select-button-${number}"
+                            onclick="selectRoute(${number})"
+                            ${selected ? "disabled" : ""}>
+                        ${selected ? "✓ Currently Selected" : "View This Route"}
+                    </button>
+                </div>
+            `;
+        });
+
+        result.innerHTML = `
+            <section class="panel summary-panel">
+                <div class="panel-heading">
+                    <h2>✨ Your Journey Results</h2>
+                    <span class="tiny-badge">ANALYSIS COMPLETE</span>
+                </div>
+
+                <p class="subtext">
+                    <b>From:</b> ${escapeHtml(data.start_name)}
+                    <br>
+                    <b>To:</b> ${escapeHtml(data.destination_name)}
+                </p>
+
+                <div id="selectedRouteSummary"></div>
+            </section>
+
+            <section class="panel routes-panel">
+                <div class="panel-heading">
+                    <h2>🔀 Alternative Route Comparison</h2>
+                    <span class="tiny-badge">ROUTE SELECTOR</span>
+                </div>
+
+                <p class="subtext">
+                    Select a route to update the map and journey analysis.
+                    The recommended route has a green top border.
+                </p>
+
+                <div class="route-grid">${cards}</div>
+
+                ${routes.length === 1
+                    ? '<p class="subtext">Only one route was returned by the routing service for this journey.</p>'
+                    : ''}
+            </section>
+
+            <section class="panel ml-panel" id="mlAnalysis"></section>
+
+            <section class="panel vehicle-panel" id="vehicleComparison"></section>
+
+            <section class="panel recommend-panel" id="recommendation"></section>
+
+            <section class="panel pdf-panel">
+                <div class="panel-heading">
+                    <h3>📄 Your Journey Report</h3>
+                    <span class="tiny-badge">PDF EXPORT</span>
+                </div>
+                <p>
+                    Download a report containing the currently selected route,
+                    journey summary, vehicle comparison and recommendation.
+                </p>
+                <button class="action-button" onclick="downloadJourneyReport()">
+                    📥 Download PDF Report
+                </button>
+            </section>
+        `;
+
+        result.style.display = "block";
+        updateSelectedRouteDetails();
+    }
+
+    // --------------------------------------------------
+    // 8. SELECT A ROUTE
+    // --------------------------------------------------
+
+    function selectRoute(routeNumber) {
+        if (!latestJourneyData) return;
+
+        const routes = getRouteOptions(latestJourneyData);
+
+        const route = routes.find(
+            item => Number(item.route_number) === Number(routeNumber)
+        );
+
+        if (!route) {
+            alert("This route could not be found.");
+            return;
+        }
+
+        selectedRouteNumber = Number(routeNumber);
+        selectedRouteData = route;
+
+        routes.forEach(item => {
+            const number = Number(item.route_number);
+            const card = document.getElementById(`route-card-${number}`);
+            const button = document.getElementById(`select-button-${number}`);
+
+            if (!card || !button) return;
+
+            const selected = number === selectedRouteNumber;
+            const recommended =
+                number === Number(latestJourneyData.recommended_route_number);
+
+            card.classList.toggle("selected", selected);
+            card.classList.toggle("recommended", recommended);
+
+            button.disabled = selected;
+            button.textContent = selected ? "✓ Currently Selected" : "View This Route";
+
+            const labels = card.querySelector(".route-labels");
+            labels.innerHTML = `
+                ${recommended ? '<span class="route-tag">⭐ RECOMMENDED</span>' : ''}
+                ${selected ? '<span class="route-tag selected-tag">✓ SELECTED</span>' : ''}
+            `;
+        });
+
+        updateSelectedRouteDetails();
+        drawSelectedRoute(route);
+    }
+
+    // --------------------------------------------------
+    // 9. UPDATE SELECTED ROUTE DETAILS
+    // --------------------------------------------------
+
+    function updateSelectedRouteDetails() {
+        const route = selectedRouteData;
+        const data = latestJourneyData;
+
+        if (!route || !data) return;
+
+        document.getElementById("selectedRouteSummary").innerHTML = `
+            <h3>Route ${escapeHtml(route.route_number)} Overview</h3>
+
+            <div class="stats">
+                <div class="stat">
+                    <div class="stat-title">📏 DISTANCE</div>
+                    <div class="stat-value">${escapeHtml(route.distance)} km</div>
+                </div>
+
+                <div class="stat">
+                    <div class="stat-title">⏱️ ESTIMATED TIME</div>
+                    <div class="stat-value">${escapeHtml(route.time)} min</div>
+                </div>
+
+                <div class="stat">
+                    <div class="stat-title">🚘 VEHICLE</div>
+                    <div class="stat-value">${escapeHtml(data.vehicle)}</div>
+                </div>
+
+                <div class="stat">
+                    <div class="stat-title">🔴 DIFFICULT SECTIONS</div>
+                    <div class="stat-value">${escapeHtml(route.difficult_segments)}</div>
+                </div>
+            </div>
+        `;
+
+        document.getElementById("mlAnalysis").innerHTML = `
+            <h2>🤖 Machine Learning Analysis</h2>
+            <p class="subtext">
+                Unusual road patterns identified by the Isolation Forest model.
+            </p>
+
+            <div class="ml-grid">
+                <div class="ml-box orange">
+                    <h4>🟠 ML Unusual Road Segments</h4>
+                    <div class="big-number">${escapeHtml(route.high_risk_segments)}</div>
+                    <p>
+                        The Isolation Forest model identified road records
+                        with unusual characteristics.
+                    </p>
+                </div>
+
+                <div class="ml-box red">
+                    <h4>🔴 Vehicle-Difficult Segments</h4>
+                    <div class="big-number">${escapeHtml(route.difficult_segments)}</div>
+                    <p>
+                        These segments crossed the current vehicle-specific
+                        rule threshold for ${escapeHtml(data.vehicle)}.
+                    </p>
+                </div>
+            </div>
+
+            <div class="notice">
+                <b>Important:</b> ML unusual patterns are not confirmed accidents
+                or proven safety risks. Vehicle difficulty is calculated using
+                rules, not a separately trained vehicle-risk model.
+                An unusual road is not automatically a difficult road.
+            </div>
+        `;
+
+        const comparison = route.vehicle_comparison || {};
+
+        document.getElementById("vehicleComparison").innerHTML = `
+            <h2>🚘 Vehicle-Wise Comparison</h2>
+            <p class="subtext">
+                The table compares the number of sections crossing the
+                difficulty threshold for each vehicle type.
+            </p>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Vehicle Type</th>
+                            <th>Difficult Sections</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>🏍️ Bike</td><td>${escapeHtml(comparison.Bike)}</td></tr>
+                        <tr><td>🚗 Car</td><td>${escapeHtml(comparison.Car)}</td></tr>
+                        <tr><td>🚌 Bus</td><td>${escapeHtml(comparison.Bus)}</td></tr>
+                        <tr><td>🚚 Truck</td><td>${escapeHtml(comparison.Truck)}</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+        document.getElementById("recommendation").innerHTML = `
+            <h2>💡 Route Recommendation</h2>
+            <p class="subtext">
+                Recommendation for Route ${escapeHtml(route.route_number)}.
+            </p>
+            <div class="recommend-box">
+                <b>🌟 Advice for your journey</b><br>
+                ${escapeHtml(route.recommendation)}
+            </div>
+        `;
+    }
+
+    // --------------------------------------------------
+    // 10. CLEAR MAP LAYERS
+    // --------------------------------------------------
+
+    function clearMapLayers() {
+        alternativeRouteLayers.forEach(layer => map.removeLayer(layer));
+        alternativeRouteLayers = [];
+
+        if (routeOuter) map.removeLayer(routeOuter);
+        if (routeLine) map.removeLayer(routeLine);
+        if (startMarker) map.removeLayer(startMarker);
+        if (endMarker) map.removeLayer(endMarker);
+
+        difficultMarkers.forEach(marker => map.removeLayer(marker));
+        unusualMarkers.forEach(marker => map.removeLayer(marker));
+
+        routeOuter = null;
+        routeLine = null;
+        startMarker = null;
+        endMarker = null;
+        difficultMarkers = [];
+        unusualMarkers = [];
+    }
+
+    // --------------------------------------------------
+    // 11. DRAW SELECTED AND ALTERNATIVE ROUTES
+    // --------------------------------------------------
+
+    function drawSelectedRoute(route) {
+        clearMapLayers();
+
+        if (!route || !Array.isArray(route.route) || !route.route.length) {
+            return;
+        }
+
+        const routes = getRouteOptions(latestJourneyData);
+
+        // Draw alternative routes in pink.
+
+        routes.forEach(item => {
+            if (Number(item.route_number) === Number(route.route_number)) return;
+            if (!Array.isArray(item.route) || !item.route.length) return;
+
+            const points = item.route.map(point => [point[1], point[0]]);
+
+            const line = L.polyline(points, {
+                color: "#ec62bb",
+                weight: 5,
+                opacity: .9,
+                lineCap: "round",
+                lineJoin: "round"
+            }).addTo(map);
+
+            line.bindPopup(`
+                <b>🌸 Alternative Route ${escapeHtml(item.route_number)}</b><br>
+                Distance: ${escapeHtml(item.distance)} km<br>
+                Time: ${escapeHtml(item.time)} min<br>
+                Select its route card to view it in blue.
+            `);
+
+            line.on("click", () => selectRoute(item.route_number));
+            alternativeRouteLayers.push(line);
+        });
+
+        const points = route.route.map(point => [point[1], point[0]]);
+
+        // White outline beneath the blue selected route.
+
+        routeOuter = L.polyline(points, {
+            color: "#ffffff",
+            weight: 12,
+            opacity: .95
+        }).addTo(map);
+
+        routeLine = L.polyline(points, {
+            color: "#2878ff",
+            weight: 7,
+            opacity: 1
+        }).addTo(map);
+
+        // Start and destination markers.
+
+        startMarker = L.marker(points[0]).addTo(map);
+        startMarker.bindPopup(
+            `<b>🟢 START</b><br>${escapeHtml(latestJourneyData.start_name)}`
+        );
+
+        endMarker = L.marker(points[points.length - 1]).addTo(map);
+        endMarker.bindPopup(
+            `<b>🏁 DESTINATION</b><br>${escapeHtml(latestJourneyData.destination_name)}`
+        );
+
+        // ML unusual segments: orange.
+
+        (route.unusual_segments || []).forEach(segment => {
+            const marker = L.circleMarker(
+                [segment.latitude, segment.longitude],
+                {
+                    radius: 7,
+                    color: "#a84e00",
+                    fillColor: "#ff9d35",
+                    fillOpacity: .95,
+                    weight: 2
+                }
+            ).addTo(map);
+
+            marker.bindPopup(`
+                <b>🟠 ML Unusual Segment</b><br><br>
+                Road: ${escapeHtml(segment.road_type)}<br>
+                Surface: ${escapeHtml(segment.surface)}<br>
+                ML status: Unusual<br>
+                Vehicle score: ${escapeHtml(segment.score)}
+            `);
+
+            unusualMarkers.push(marker);
+        });
+
+        // Vehicle-difficult segments: red.
+
+        (route.segments || []).forEach(segment => {
+            const marker = L.circleMarker(
+                [segment.latitude, segment.longitude],
+                {
+                    radius: 9,
+                    color: "#a41432",
+                    fillColor: "#ff465e",
+                    fillOpacity: 1,
+                    weight: 3
+                }
+            ).addTo(map);
+
+            marker.bindPopup(`
+                <b>🔴 Vehicle-Difficult Segment</b><br><br>
+                Road: ${escapeHtml(segment.road_type)}<br>
+                Surface: ${escapeHtml(segment.surface)}<br>
+                ML status: ${escapeHtml(segment.risk)}<br>
+                Vehicle: ${escapeHtml(latestJourneyData.vehicle)}<br>
+                Vehicle score: ${escapeHtml(segment.score)}
+            `);
+
+            difficultMarkers.push(marker);
+        });
+
+        map.fitBounds(routeLine.getBounds(), {
+            padding: [45, 45],
+            maxZoom: 15,
+            animate: true
+        });
+
+        setTimeout(() => map.invalidateSize(), 250);
+    }
+
+    // --------------------------------------------------
+    // 12. PDF REPORT
+    // --------------------------------------------------
+
+    function downloadJourneyReport() {
+        if (!latestJourneyData || !selectedRouteData) {
+            alert("Please analyze a journey first.");
+            return;
+        }
+
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            alert("PDF library could not load. Please check your internet connection.");
+            return;
+        }
+
+        const journey = latestJourneyData;
+        const route = selectedRouteData;
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF();
+
+        let y = 20;
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(20);
+        pdf.text("JOURNEY REPORT", 105, y, { align: "center" });
+
+        y += 10;
+
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(10);
+        pdf.text("Generated: " + new Date().toLocaleString(), 105, y, {
+            align: "center"
+        });
+
+        y += 15;
+
+        function heading(text) {
+            if (y > 265) {
+                pdf.addPage();
+                y = 20;
+            }
+
+            pdf.setFont("helvetica", "bold");
+            pdf.setFontSize(14);
+            pdf.text(text, 15, y);
+            y += 9;
+        }
+
+        function line(label, value) {
+            const safeValue =
+                value === undefined || value === null || value === ""
+                    ? "Not available"
+                    : String(value);
+
+            const lines = pdf.splitTextToSize(label + ": " + safeValue, 175);
+
+            if (y + lines.length * 7 > 275) {
+                pdf.addPage();
+                y = 20;
+            }
+
+            pdf.setFont("helvetica", "normal");
+            pdf.setFontSize(11);
+            pdf.text(lines, 15, y);
+            y += lines.length * 7 + 3;
+        }
+
+        heading("1. Journey Details");
+        line("Starting Location", journey.start_name);
+        line("Destination", journey.destination_name);
+        line("Selected Vehicle", journey.vehicle);
+        line("Selected Route", route.route_number);
+        line("Total Distance", route.distance + " km");
+        line("Estimated Travel Time", route.time + " minutes");
+
+        y += 5;
+        heading("2. Road Journey Summary");
+        line("Total Road Sections Analysed", route.total_segments);
+        line("ML Unusual Road Sections", route.high_risk_segments);
+        line("Difficult Sections", route.difficult_segments);
+
+        y += 5;
+        heading("3. Vehicle Comparison");
+
+        const comparison = route.vehicle_comparison || {};
+        line("Bike", comparison.Bike);
+        line("Car", comparison.Car);
+        line("Bus", comparison.Bus);
+        line("Truck", comparison.Truck);
+
+        y += 5;
+        heading("4. Journey Recommendation");
+        line("Travel Advice", route.recommendation);
+
+        y += 10;
+
+        if (y > 280) {
+            pdf.addPage();
+            y = 20;
+        }
+
+        pdf.setFont("helvetica", "italic");
+        pdf.setFontSize(9);
+        pdf.text("Have a safe and pleasant journey!", 105, y, {
+            align: "center"
+        });
+
+        const safeStart = String(journey.start_name || "Start")
+            .replace(/[^a-z0-9_-]/gi, "_");
+
+        const safeDestination = String(journey.destination_name || "Destination")
+            .replace(/[^a-z0-9_-]/gi, "_");
+
+        pdf.save(
+            `Journey_Report_Route_${route.route_number}_${safeStart}_to_${safeDestination}.pdf`
+        );
+    }
+</script>
+
+<script src="{{ url_for('static', filename='place_photos.js') }}"></script>
+
+</body>
+</html>
